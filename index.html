@@ -1,0 +1,368 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Arar Amari – Computer vision for assistive technology</title>
+<meta name="description" content="Arar Amari, final-year Data Science and AI student at Philadelphia University, Jordan, working on real-time computer vision for assistive technology.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:ital,wght@0,400;0,700;1,400&display=swap" rel="stylesheet">
+<style>
+  /* Palette: tactile-paving yellow for detections, one warning red for the single urgent hazard */
+  :root {
+    --ground: #EDF0EB;   /* pale concrete */
+    --surface: #F8F9F6;
+    --ink: #18222C;      /* deep slate */
+    --quiet: #56616B;
+    --rule: #CDD3CC;
+    --paving: #E3A800;   /* tactile paving yellow: every detection */
+    --urgent: #C8432B;   /* only the most urgent hazard */
+    --link: #24618A;
+  }
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0;
+    background: var(--ground);
+    color: var(--ink);
+    font-family: "Atkinson Hyperlegible", system-ui, sans-serif;
+    font-size: 18px;
+    line-height: 1.55;
+  }
+  a { color: var(--link); text-underline-offset: 3px; }
+  a:focus-visible, button:focus-visible { outline: 3px solid var(--paving); outline-offset: 3px; border-radius: 2px; }
+
+  .wrap { max-width: 1080px; margin: 0 auto; padding: 0 28px; }
+
+  /* ---------- Hero: what the camera sees ---------- */
+  .hero {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr);
+    gap: 56px;
+    align-items: center;
+    padding: 72px 0 64px;
+  }
+  .hero h1 {
+    font-size: clamp(2.6rem, 6vw, 4.4rem);
+    line-height: 1.0;
+    letter-spacing: -0.02em;
+    margin: 0 0 22px;
+  }
+  .hero .lede {
+    font-size: 1.3rem;
+    line-height: 1.4;
+    margin: 0 0 14px;
+    max-width: 30ch;
+  }
+  .hero .status { color: var(--quiet); margin: 0 0 28px; max-width: 42ch; }
+  .actions { display: flex; flex-wrap: wrap; gap: 12px; }
+  .actions a {
+    display: inline-block;
+    padding: 11px 18px;
+    border: 2px solid var(--ink);
+    color: var(--ink);
+    text-decoration: none;
+    font-weight: 700;
+    border-radius: 3px;
+  }
+  .actions a.primary { background: var(--ink); color: var(--surface); }
+  .actions a:hover { background: var(--paving); border-color: var(--paving); color: var(--ink); }
+
+  .email-line { margin: 14px 0 0; color: var(--quiet); font-size: 0.95rem; }
+  .email-line.copied { color: var(--ink); font-weight: 700; }
+  figure.camera { margin: 0; }
+  .frame {
+    position: relative;
+    background: #2B3640;
+    border-radius: 6px;
+    overflow: hidden;
+    aspect-ratio: 4 / 3;
+  }
+  .frame svg { display: block; width: 100%; height: 100%; }
+  .frame .rec {
+    position: absolute; top: 12px; left: 14px;
+    color: #DDE3E6; font-size: 0.8rem;
+    display: flex; align-items: center; gap: 7px;
+  }
+  .frame .rec::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--urgent); }
+  .alert {
+    margin: 12px 0 0;
+    background: var(--surface);
+    color: var(--ink);
+    border-left: 6px solid var(--urgent);
+    padding: 10px 14px;
+    font-weight: 700;
+    font-size: 1.05rem;
+    border-radius: 3px;
+  }
+  .alert small { display: block; font-weight: 400; color: var(--quiet); font-size: 0.82rem; }
+  figure.camera figcaption { color: var(--quiet); font-size: 0.88rem; margin-top: 10px; }
+
+  /* detection boxes */
+  .box { fill: none; stroke: var(--paving); stroke-width: 2.5; }
+  .box.hot { stroke: var(--urgent); stroke-width: 4; }
+  .tag rect { fill: var(--paving); }
+  .tag.hot rect { fill: var(--urgent); }
+  .tag text { font-family: "Atkinson Hyperlegible", sans-serif; font-size: 14px; font-weight: 700; fill: #18222C; }
+  .tag.hot text { fill: #fff; }
+
+  /* one orchestrated load sequence: boxes draw, distances appear, the urgent one is announced */
+  @media (prefers-reduced-motion: no-preference) {
+    .box { stroke-dasharray: 700; stroke-dashoffset: 700; animation: draw 0.9s ease-out forwards; }
+    .d1 { animation-delay: 0.3s; } .d2 { animation-delay: 0.6s; } .d3 { animation-delay: 0.9s; }
+    .tag { opacity: 0; animation: show 0.3s ease-out forwards; }
+    .t1 { animation-delay: 1.1s; } .t2 { animation-delay: 1.3s; } .t3 { animation-delay: 1.5s; }
+    .box.hot { animation: draw 0.9s ease-out 0.9s forwards, flag 0.6s ease-in-out 2.1s 2; }
+    .alert { opacity: 0; transform: translateY(8px); animation: rise 0.45s ease-out 2.2s forwards; }
+  }
+  @keyframes draw { to { stroke-dashoffset: 0; } }
+  @keyframes show { to { opacity: 1; } }
+  @keyframes flag { 50% { stroke-width: 8; } }
+  @keyframes rise { to { opacity: 1; transform: none; } }
+
+  /* ---------- Body ---------- */
+  .band { background: var(--surface); border-top: 1px solid var(--rule); }
+  section { padding: 56px 0; border-bottom: 1px solid var(--rule); }
+  section:last-of-type { border-bottom: none; }
+  .split { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 40px; }
+  h2 { font-size: 1.35rem; margin: 0; line-height: 1.25; }
+  .content { max-width: 68ch; }
+  .content p { margin: 0 0 14px; }
+
+  /* VisionAssist feature */
+  .feature h3 { font-size: 1.6rem; margin: 0 0 4px; line-height: 1.2; }
+  .feature .who { color: var(--quiet); margin: 0 0 16px; }
+  .paths { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; margin: 22px 0 18px; }
+  .path { border-top: 5px solid var(--paving); padding-top: 12px; }
+  .path.cloud { border-top-color: var(--link); }
+  .path h4 { margin: 0 0 6px; font-size: 1.05rem; }
+  .path ol { margin: 0; padding-left: 20px; }
+  .path li { margin-bottom: 3px; }
+  .note { color: var(--quiet); }
+
+  /* other projects as result rows */
+  .results { list-style: none; margin: 0; padding: 0; }
+  .results li {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 150px;
+    gap: 24px;
+    padding: 20px 0;
+    border-top: 1px solid var(--rule);
+  }
+  .results li:first-child { border-top: none; padding-top: 0; }
+  .results h3 { margin: 0 0 4px; font-size: 1.15rem; }
+  .results .tools { color: var(--quiet); font-size: 0.92rem; margin: 0 0 6px; }
+  .results p { margin: 0; }
+  .figure-num { text-align: right; }
+  .figure-num strong { display: block; font-size: 2.1rem; line-height: 1; letter-spacing: -0.02em; }
+  .figure-num span { color: var(--quiet); font-size: 0.85rem; }
+
+  dl.facts { margin: 0; display: grid; grid-template-columns: 170px minmax(0, 1fr); gap: 12px 24px; }
+  dl.facts dt { color: var(--quiet); grid-column: 1; }
+  dl.facts dd { margin: 0; grid-column: 2; }
+
+  footer { padding: 40px 0 56px; color: var(--quiet); font-size: 0.9rem; }
+
+  @media (max-width: 860px) {
+    .hero { grid-template-columns: 1fr; gap: 36px; padding: 44px 0 40px; }
+    .split { grid-template-columns: 1fr; gap: 16px; }
+    .paths { grid-template-columns: 1fr; }
+  }
+  @media (max-width: 520px) {
+    body { font-size: 17px; }
+    .wrap { padding: 0 20px; }
+    .results li { grid-template-columns: 1fr; gap: 8px; }
+    .figure-num { text-align: left; }
+    dl.facts { grid-template-columns: 1fr; gap: 2px; }
+    dl.facts dt, dl.facts dd { grid-column: 1; }
+    dl.facts dd { margin-bottom: 12px; }
+    .alert { font-size: 0.95rem; }
+  }
+</style>
+</head>
+<body>
+
+<div class="wrap">
+  <header class="hero">
+    <div>
+      <h1>Arar Amari</h1>
+      <p class="lede">I work on real-time computer vision for assistive technology.</p>
+      <p class="status">Final-year Data Science and AI student at Philadelphia University, Jordan. Applying for a research master's for September 2027, with a PhD to follow.</p>
+      <div class="actions">
+        <a class="primary" id="email-btn" href="mailto:ararammari66@gmail.com">Email me</a>
+        <a href="Arar_Amari_CV.pdf">Download CV</a>
+        <a href="https://github.com/Arar-Ammari">GitHub</a>
+      </div>
+      <p class="email-line" id="email-line" aria-live="polite">ararammari66@gmail.com</p>
+    </div>
+
+    <figure class="camera">
+      <div class="frame" role="img" aria-label="Illustration of a camera view with three detected obstacles. Only the closest, a pole at 1.1 metres, is announced.">
+        <svg viewBox="0 0 480 360" aria-hidden="true">
+          <!-- corridor in perspective -->
+          <polygon points="0,360 480,360 330,190 150,190" fill="#3A4650"/>
+          <polygon points="0,0 150,190 150,0" fill="#33404A"/>
+          <polygon points="480,0 330,190 330,0" fill="#33404A"/>
+          <rect x="150" y="0" width="180" height="190" fill="#2F3A44"/>
+          <line x1="240" y1="360" x2="240" y2="190" stroke="#4A5660" stroke-width="2" stroke-dasharray="10 10"/>
+          <!-- door, far -->
+          <rect x="214" y="112" width="44" height="78" fill="#55626C"/>
+          <!-- chair, middle left -->
+          <g fill="#6B7882">
+            <rect x="96" y="214" width="58" height="10"/>
+            <rect x="96" y="176" width="8" height="48"/>
+            <rect x="98" y="224" width="6" height="30"/>
+            <rect x="146" y="224" width="6" height="30"/>
+          </g>
+          <!-- pole, close right -->
+          <rect x="322" y="40" width="22" height="300" fill="#7D8A93"/>
+          <ellipse cx="333" cy="340" rx="26" ry="6" fill="#2B3640"/>
+
+          <!-- detections -->
+          <rect class="box d1" x="206" y="104" width="60" height="94"/>
+          <g class="tag t1"><rect x="206" y="82" width="86" height="22"/><text x="212" y="98">door 4.0 m</text></g>
+
+          <rect class="box d2" x="88" y="168" width="74" height="94"/>
+          <g class="tag t2"><rect x="88" y="146" width="92" height="22"/><text x="94" y="162">chair 2.4 m</text></g>
+
+          <rect class="box hot d3" x="312" y="32" width="42" height="314"/>
+          <g class="tag hot t3"><rect x="354" y="32" width="84" height="24"/><text x="361" y="49">pole 1.1 m</text></g>
+        </svg>
+        <span class="rec">live</span>
+      </div>
+      <p class="alert">“Pole ahead, one metre.”<small>Only the most urgent hazard is spoken.</small></p>
+      <figcaption>An illustration of how VisionAssist, my graduation project, decides what to say.</figcaption>
+    </figure>
+  </header>
+</div>
+
+<main class="band">
+  <div class="wrap">
+
+    <section id="research" class="split">
+      <h2>Research focus</h2>
+      <div class="content">
+        <p>I am interested in vision systems that understand a scene as it happens and help a person act on it: detecting and tracking objects, estimating how far away they are, and answering questions about the surroundings with vision-language models.</p>
+        <p>My other projects also work on live video: a sign language translator that reads hand landmarks, and a face recognition system that detects drowsiness.</p>
+      </div>
+    </section>
+
+    <section id="visionassist" class="split feature">
+      <h2>Current project</h2>
+      <div class="content">
+        <h3>VisionAssist</h3>
+        <p class="who">Graduation project with a team of three, supervised by Yasmin Al-Omary, 2026 to 2027.</p>
+        <p>A low-cost wearable camera and an Android phone that warn blind and visually impaired users about hazards, without overwhelming them with alerts.</p>
+        <div class="paths">
+          <div class="path">
+            <h4>Fast path, on the phone</h4>
+            <ol>
+              <li>YOLO detects objects</li>
+              <li>Objects are tracked between frames</li>
+              <li>Depth Anything estimates distance</li>
+              <li>Only the most urgent hazard is announced</li>
+            </ol>
+          </div>
+          <div class="path cloud">
+            <h4>Slow path, in the cloud</h4>
+            <ol>
+              <li>The user asks a question out loud</li>
+              <li>A vision-language model answers about the scene</li>
+            </ol>
+          </div>
+        </div>
+        <p>It also keeps a FAISS spatial memory of where objects were last seen and blurs faces and license plates on the device.</p>
+        <p class="note">The proposal is complete and a research paper is in preparation.</p>
+      </div>
+    </section>
+
+    <section id="projects" class="split">
+      <h2>Other projects</h2>
+      <ul class="results content">
+        <li>
+          <div>
+            <h3>ASL sign language translator</h3>
+            <p class="tools">Python, TensorFlow/Keras, MediaPipe, OpenCV</p>
+            <p>Recognises 29 American Sign Language classes from a webcam in real time by classifying 21 MediaPipe hand landmarks with a dense neural network, trained on 63,676 samples.</p>
+          </div>
+          <div class="figure-num"><strong>99.3%</strong><span>validation accuracy on about 12,700 samples</span></div>
+        </li>
+        <li>
+          <div>
+            <h3>Face recognition and drowsiness detection</h3>
+            <p class="tools">Python, dlib, OpenCV, scikit-learn</p>
+            <p>Recognises registered users from 68 facial landmarks and labels new faces as unknown. Detects drowsiness with the eye aspect ratio and a per-user threshold, using confidence filtering and 10-frame voting for stable output.</p>
+          </div>
+          <div class="figure-num"><strong>68</strong><span>facial landmarks per face</span></div>
+        </li>
+        <li>
+          <div>
+            <h3>Air quality classification</h3>
+            <p class="tools">KNIME</p>
+            <p>Classified air quality as good or bad from about 9,400 hourly gas-sensor readings (UCI Air Quality dataset) with a random forest. Kappa 0.91, F1 0.95 to 0.96.</p>
+          </div>
+          <div class="figure-num"><strong>95.7%</strong><span>accuracy on 2,808 test samples</span></div>
+        </li>
+        <li>
+          <div>
+            <h3>Credit card fraud detection</h3>
+            <p class="tools">KNIME</p>
+            <p>A random forest on 284,807 transactions, under 0.2% of them fraudulent. On 85,443 test transactions it caught 114 of 148 frauds with 99.1% precision and a single false alarm.</p>
+          </div>
+          <div class="figure-num"><strong>0.87</strong><span>F1 score on rare fraud cases</span></div>
+        </li>
+      </ul>
+    </section>
+
+    <section id="background" class="split">
+      <h2>Background</h2>
+      <dl class="facts content">
+        <dt>Degree</dt>
+        <dd>B.Sc. in Data Science and Artificial Intelligence, Philadelphia University, October 2023 to June 2027 (expected). Average 90.3%.</dd>
+        <dt>Honours</dt>
+        <dd>Dean's List for six semesters. Academic Excellence Scholarship covering 50% of tuition since 2024, for keeping an average above 90%.</dd>
+        <dd>One of five students chosen to represent the university at the Jordan Digital Business Summit, September 2026.</dd>
+        <dt>Teaching</dt>
+        <dd>Python tutor with the Academic Alliance Team, 2024 to 2025. Taught about 25 university students, wrote practice exams and ran revision sessions.</dd>
+        <dt>Certifications</dt>
+        <dd>Microsoft Azure AI Fundamentals (June 2026), Cisco Data Analytics Essentials (May 2026), Python Essentials 1 (June 2026).</dd>
+        <dt>English</dt>
+        <dd>IELTS Academic 7.0 (CEFR C1), November 2026.</dd>
+      </dl>
+    </section>
+
+  </div>
+</main>
+
+<div class="wrap">
+  <footer>
+    <p>Write to me at <a href="mailto:ararammari66@gmail.com">ararammari66@gmail.com</a> or see my code on <a href="https://github.com/Arar-Ammari">GitHub</a>.</p>
+    <p>Last updated November 2026.</p>
+  </footer>
+</div>
+
+<script>
+  // The mailto link opens the visitor's mail app. If they have none, the address is also copied
+  // and shown, so the button always does something visible.
+  (function () {
+    var btn = document.getElementById('email-btn');
+    var line = document.getElementById('email-line');
+    var addr = 'ararammari66@gmail.com';
+    if (!btn || !line) return;
+    btn.addEventListener('click', function () {
+      var done = function () {
+        line.textContent = addr + ' copied to your clipboard';
+        line.classList.add('copied');
+        setTimeout(function () { line.textContent = addr; line.classList.remove('copied'); }, 4000);
+      };
+      try {
+        if (navigator.clipboard && window.isSecureContext) {
+          navigator.clipboard.writeText(addr).then(done, function () {});
+        }
+      } catch (e) {}
+    });
+  })();
+</script>
+</body>
+</html>
